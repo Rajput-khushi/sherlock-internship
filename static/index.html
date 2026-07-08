@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sherlock | Live Candidate Identification</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .progress-bar-fill { transition: width 0.5s ease-in-out; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans p-6 min-h-screen">
+
+    <div class="max-w-5xl mx-auto space-y-6">
+        <header class="flex justify-between items-center border-b border-gray-700 pb-4">
+            <div>
+                <h1 class="text-3xl font-bold text-blue-400">Sherlock</h1>
+                <p class="text-sm text-gray-400">Live Interview Candidate Identification</p>
+            </div>
+            <div class="text-right">
+                <p class="text-sm">Call Duration: <span id="call-duration" class="font-mono text-gray-300">0s</span></p>
+                <p class="text-sm">Status: <span id="ws-status" class="text-yellow-400">Connecting...</span></p>
+            </div>
+        </header>
+
+        <section id="verdict-panel" class="bg-gray-800 p-6 rounded-lg border border-gray-700 hidden">
+            <div class="flex items-center space-x-4 mb-4">
+                <div id="verdict-badge" class="px-4 py-1 rounded-full text-sm font-bold uppercase tracking-wider">
+                    </div>
+                <h2 id="verdict-name" class="text-2xl font-bold text-white"></h2>
+                <span id="verdict-confidence" class="text-xl text-gray-400 font-mono"></span>
+            </div>
+            <div class="bg-gray-700 p-4 rounded-md">
+                <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-2">AI Reasoning</h3>
+                <p id="verdict-explanation" class="text-gray-200 leading-relaxed italic">
+                    Waiting for sufficient signal...
+                </p>
+            </div>
+        </section>
+
+        <section>
+            <h2 class="text-xl font-bold mb-4 text-gray-300">Participant Leaderboard</h2>
+            <div id="participants-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                </div>
+        </section>
+    </div>
+
+    <script>
+        const wsStatus = document.getElementById('ws-status');
+        const callDuration = document.getElementById('call-duration');
+        const verdictPanel = document.getElementById('verdict-panel');
+        const verdictBadge = document.getElementById('verdict-badge');
+        const verdictName = document.getElementById('verdict-name');
+        const verdictConfidence = document.getElementById('verdict-confidence');
+        const verdictExplanation = document.getElementById('verdict-explanation');
+        const participantsContainer = document.getElementById('participants-container');
+
+        // WebSocket Connection
+        let ws;
+        function connect() {
+            ws = new WebSocket(`ws://${window.location.host}/ws/dashboard`);
+            
+            ws.onopen = () => {
+                wsStatus.textContent = 'Connected Live';
+                wsStatus.className = 'text-green-400';
+            };
+            
+            ws.onclose = () => {
+                wsStatus.textContent = 'Disconnected. Reconnecting...';
+                wsStatus.className = 'text-red-400';
+                setTimeout(connect, 2000);
+            };
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                if (data.type === 'state') {
+                    renderState(data);
+                }
+            };
+        }
+
+        function renderState(data) {
+            callDuration.textContent = `${data.call_elapsed_seconds}s`;
+
+            // Render Verdict
+            if (data.verdict) {
+                verdictPanel.classList.remove('hidden');
+                
+                if (data.verdict.label === 'Identified') {
+                    verdictBadge.textContent = 'IDENTIFIED';
+                    verdictBadge.className = 'px-4 py-1 rounded-full text-sm font-bold bg-green-900 text-green-300';
+                    verdictName.textContent = data.verdict.candidate_display_name;
+                    verdictConfidence.textContent = `${(data.verdict.confidence * 100).toFixed(1)}% Confidence`;
+                } else {
+                    verdictBadge.textContent = 'UNCERTAIN';
+                    verdictBadge.className = 'px-4 py-1 rounded-full text-sm font-bold bg-yellow-900 text-yellow-300';
+                    verdictName.textContent = "Ambiguous State";
+                    verdictConfidence.textContent = '';
+                }
+
+                verdictExplanation.textContent = data.verdict.explanation || "Gathering more data to form an explanation...";
+            }
+
+            // Render Participants
+            participantsContainer.innerHTML = '';
+            data.participants.forEach(p => {
+                const confPercent = (p.normalised_score * 100).toFixed(1);
+                
+                const card = document.createElement('div');
+                card.className = 'bg-gray-800 border border-gray-700 p-5 rounded-lg flex flex-col space-y-4';
+                
+                card.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <h3 class="text-lg font-bold text-white">${p.display_name}</h3>
+                            <p class="text-xs text-gray-500 font-mono">${p.participant_id}</p>
+                        </div>
+                        <div class="text-right">
+                            <span class="text-2xl font-bold ${p.normalised_score > 0.5 ? 'text-blue-400' : 'text-gray-400'}">${confPercent}%</span>
+                        </div>
+                    </div>
+                    
+                    <div class="space-y-2">
+                        ${renderSignalBar('Name Match (25%)', p.signals.name_match)}
+                        ${renderSignalBar('Role / QA (40%)', p.signals.role)}
+                        ${renderSignalBar('Behavioral (20%)', p.signals.behavioural)}
+                        ${renderSignalBar('Speaking (15%)', p.signals.speaking_duration)}
+                    </div>
+
+                    <div class="text-xs text-gray-400 bg-gray-900 p-2 rounded">
+                        <strong>Webcam:</strong> ${p.signals.webcam_on ? 'On' : 'Off'} | 
+                        <strong>Screen:</strong> ${p.signals.screen_share_on ? 'Sharing' : 'Off'} | 
+                        <strong>Joined On Time:</strong> ${p.signals.joined_on_time ? 'Yes' : 'No'}
+                    </div>
+                `;
+                participantsContainer.appendChild(card);
+            });
+        }
+
+        function renderSignalBar(label, value) {
+            const percent = (value * 100).toFixed(0);
+            return `
+                <div>
+                    <div class="flex justify-between text-xs text-gray-400 mb-1">
+                        <span>${label}</span>
+                        <span>${percent}%</span>
+                    </div>
+                    <div class="w-full bg-gray-700 rounded-full h-1.5">
+                        <div class="bg-blue-500 h-1.5 rounded-full progress-bar-fill" style="width: ${percent}%"></div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Initialize
+        connect();
+    </script>
+</body>
+</html>
