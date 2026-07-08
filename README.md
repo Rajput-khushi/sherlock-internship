@@ -34,14 +34,22 @@ Clone the repository and set up a virtual environment:
 python3 -m venv venv
 source venv/bin/activate  # On Windows use `venv\Scripts\activate`
 pip install -r requirements.txt
+3. Configuration
+Create a .env file in the root directory:
 
+Code snippet
+GROQ_API_KEY=your_groq_api_key_here
+LLM_PROVIDER=groq
+LLM_MODEL=llama-3.3-70b-versatile
+4. Running the Application
+Start the application with Uvicorn:
 
+Bash
+uvicorn main:app --reload
+Once running, navigate to http://localhost:8000 to view the live interface updating alongside the mock data simulator.
 
-
-
-## 📊 Architecture Diagram
-
-```mermaid
+📊 Architecture Diagram
+Code snippet
 graph TD
     %% Define Nodes
     A[Mock Data Simulator / Meeting Bot] -->|JSON Webhooks| B(FastAPI: /webhook)
