@@ -49,7 +49,7 @@ WEIGHTS = {
     "audio":            0.12,
 }
 
-CONFIDENCE_THRESHOLD = 0.60
+CONFIDENCE_THRESHOLD = 0.50
 JOIN_WINDOW_SECONDS = 120          # "on time" if joined within 2 min of scheduled start
 EXPLANATION_COOLDOWN = 30.0        # only re-ask the LLM for a new explanation every N seconds
 

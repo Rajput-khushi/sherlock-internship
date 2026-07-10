@@ -621,7 +621,7 @@ Constants tunable in source:
 | Location | Constant | Default | Description |
 |----------|----------|---------|-------------|
 | `fusion_engine.py` | `WEIGHTS` | see §4.1 | Signal weights dict |
-| `fusion_engine.py` | `CONFIDENCE_THRESHOLD` | `0.60` | Min normalised score for "Identified" |
+| `fusion_engine.py` | `CONFIDENCE_THRESHOLD` | `0.50` | Min normalised score for "Identified" |
 | `fusion_engine.py` | `JOIN_WINDOW_SECONDS` | `120` | On-time join tolerance |
 | `fusion_engine.py` | `EXPLANATION_COOLDOWN` | `30.0` | Seconds between explanation refreshes |
 | `llm_client.py` | `TokenBucket capacity` | `25` | Max requests per 60 s |
@@ -725,43 +725,3 @@ MIT — free to use, modify, and extend for any purpose.
 ---
 
 *Built for the Sherlock internship challenge. Questions? Open an issue or ping the team.*
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-4. Running the Application
-
-Start the application with Uvicorn:
-
-uvicorn main:app --reload
-
-
-Once running, navigate to http://localhost:8000 to view the live interface updating alongside the mock data simulator.
-
-📊 Architecture Diagram
-
-graph TD
-    %% Define Nodes
-    A[Mock Data Simulator / Meeting Bot] -->|JSON Webhooks| B(FastAPI: /webhook)
-    B -->|Queues Events| C{Async Event Bus}
-    C -->|Processes Event| D[Fusion Engine]
-    
-    %% AI Branch
-    D -->|Transcript Utterances| E[LLM Client / Queue]
-    E <-->|API Call: Classify & Explain| F((Groq Llama-3 API))
-    E -->|Returns Labels| D
-    
-    %% Output Branch
-    D -->|Recalculates Confidence| G[(In-Memory State)]
-    G -->|Broadcasts Snapshot| H((WebSocket Server))
-    H -->|Real-Time JSON| I[Frontend Dashboard UI]
