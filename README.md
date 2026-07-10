@@ -725,3 +725,28 @@ MIT — free to use, modify, and extend for any purpose.
 ---
 
 *Built for the Sherlock internship challenge. Questions? Open an issue or ping the team.*
+<<<<<<< HEAD
+=======
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+4. Running the Application
+
+Start the application with Uvicorn:
+
+uvicorn main:app --reload
+
+
+Once running, navigate to http://localhost:8000 to view the live interface updating alongside the mock data simulator.
+>>>>>>> 8a8c9b613750fcdfb3f4aa1371ac743ec3a86ad4
