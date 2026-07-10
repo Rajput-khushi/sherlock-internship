@@ -1,159 +1,625 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sherlock | Live Candidate Identification</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <style>
-        .progress-bar-fill { transition: width 0.5s ease-in-out; }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sherlock — Candidate ID System</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            ink:     '#0D1117',
+            panel:   '#161B22',
+            border:  '#21262D',
+            muted:   '#8B949E',
+            lead:    '#E6EDF3',
+            accent:  '#58A6FF',
+            green:   '#3FB950',
+            amber:   '#D29922',
+            red:     '#F85149',
+            purple:  '#BC8CFF',
+          },
+          fontFamily: {
+            mono: ['IBM Plex Mono', 'monospace'],
+            sans: ['Inter', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; }
+    body { background: #0D1117; }
+
+    /* Scanline ambient texture on the header */
+    .scanlines {
+      background-image: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(255,255,255,0.015) 2px,
+        rgba(255,255,255,0.015) 4px
+      );
+    }
+
+    /* Confidence bar fill animation */
+    .bar-fill {
+      transition: width 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    /* Pulsing dot for LIVE indicator */
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.4; transform: scale(0.7); }
+    }
+    .pulse-dot { animation: pulse-dot 1.6s ease-in-out infinite; }
+
+    /* Card slide-in on first render */
+    @keyframes slide-up {
+      from { opacity: 0; transform: translateY(12px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .slide-up { animation: slide-up 0.35s ease both; }
+
+    /* Verdict shimmer when "Identified" */
+    @keyframes shimmer {
+      0%   { background-position: -400px 0; }
+      100% { background-position:  400px 0; }
+    }
+    .shimmer-text {
+      background: linear-gradient(90deg, #58A6FF 0%, #BC8CFF 40%, #3FB950 70%, #58A6FF 100%);
+      background-size: 400px 100%;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: shimmer 3s linear infinite;
+    }
+
+    /* Signal bar label */
+    .signal-label { font-size: 0.65rem; letter-spacing: 0.08em; }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: #0D1117; }
+    ::-webkit-scrollbar-thumb { background: #21262D; border-radius: 2px; }
+
+    /* Rank badge */
+    .rank-1 { background: linear-gradient(135deg, #D29922 0%, #FFDF6B 100%); }
+    .rank-2 { background: linear-gradient(135deg, #8B949E 0%, #C6CDD5 100%); }
+    .rank-3 { background: linear-gradient(135deg, #8B3D1A 0%, #D47040 100%); }
+    .rank-n { background: #21262D; }
+  </style>
 </head>
-<body class="bg-gray-900 text-gray-100 font-sans p-6 min-h-screen">
 
-    <div class="max-w-5xl mx-auto space-y-6">
-        <header class="flex justify-between items-center border-b border-gray-700 pb-4">
-            <div>
-                <h1 class="text-3xl font-bold text-blue-400">Sherlock</h1>
-                <p class="text-sm text-gray-400">Live Interview Candidate Identification</p>
-            </div>
-            <div class="text-right">
-                <p class="text-sm">Call Duration: <span id="call-duration" class="font-mono text-gray-300">0s</span></p>
-                <p class="text-sm">Status: <span id="ws-status" class="text-yellow-400">Connecting...</span></p>
-            </div>
-        </header>
+<body class="font-sans text-lead min-h-screen">
 
-        <section id="verdict-panel" class="bg-gray-800 p-6 rounded-lg border border-gray-700 hidden">
-            <div class="flex items-center space-x-4 mb-4">
-                <div id="verdict-badge" class="px-4 py-1 rounded-full text-sm font-bold uppercase tracking-wider">
-                    </div>
-                <h2 id="verdict-name" class="text-2xl font-bold text-white"></h2>
-                <span id="verdict-confidence" class="text-xl text-gray-400 font-mono"></span>
-            </div>
-            <div class="bg-gray-700 p-4 rounded-md">
-                <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-2">AI Reasoning</h3>
-                <p id="verdict-explanation" class="text-gray-200 leading-relaxed italic">
-                    Waiting for sufficient signal...
-                </p>
-            </div>
-        </section>
+  <!-- ── Header ──────────────────────────────────────────────────────────── -->
+  <header class="scanlines border-b border-border sticky top-0 z-50" style="background:#0D1117ee;backdrop-filter:blur(12px)">
+    <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
 
-        <section>
-            <h2 class="text-xl font-bold mb-4 text-gray-300">Participant Leaderboard</h2>
-            <div id="participants-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                </div>
-        </section>
+      <div class="flex items-center gap-3">
+        <!-- Magnifier icon -->
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+          <circle cx="11" cy="11" r="7.5" stroke="#58A6FF" stroke-width="2"/>
+          <line x1="16.8" y1="16.8" x2="24" y2="24" stroke="#58A6FF" stroke-width="2.5" stroke-linecap="round"/>
+          <circle cx="11" cy="11" r="3" fill="#58A6FF" opacity="0.25"/>
+        </svg>
+        <div>
+          <span class="font-mono font-semibold text-lg tracking-tight text-lead">SHERLOCK</span>
+          <span class="font-mono text-muted text-xs ml-2">/ candidate id</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-5">
+        <!-- Elapsed time -->
+        <div class="font-mono text-sm text-muted hidden sm:flex items-center gap-2">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+            <circle cx="7" cy="7" r="6" stroke="#8B949E" stroke-width="1.2"/>
+            <polyline points="7,3.5 7,7 9.5,9.5" stroke="#8B949E" stroke-width="1.2" stroke-linecap="round"/>
+          </svg>
+          <span id="elapsed">00:00</span>
+        </div>
+
+        <!-- Connection status -->
+        <div id="conn-badge" class="flex items-center gap-2 font-mono text-xs px-3 py-1.5 rounded-full border border-border bg-panel">
+          <span class="pulse-dot w-2 h-2 rounded-full bg-amber inline-block"></span>
+          <span id="conn-label">CONNECTING</span>
+        </div>
+      </div>
     </div>
+  </header>
 
-    <script>
-        const wsStatus = document.getElementById('ws-status');
-        const callDuration = document.getElementById('call-duration');
-        const verdictPanel = document.getElementById('verdict-panel');
-        const verdictBadge = document.getElementById('verdict-badge');
-        const verdictName = document.getElementById('verdict-name');
-        const verdictConfidence = document.getElementById('verdict-confidence');
-        const verdictExplanation = document.getElementById('verdict-explanation');
-        const participantsContainer = document.getElementById('participants-container');
+  <!-- ── Main layout ──────────────────────────────────────────────────────── -->
+  <main class="max-w-6xl mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
 
-        // WebSocket Connection
-        let ws;
-        function connect() {
-            ws = new WebSocket(`ws://${window.location.host}/ws/dashboard`);
-            
-            ws.onopen = () => {
-                wsStatus.textContent = 'Connected Live';
-                wsStatus.className = 'text-green-400';
-            };
-            
-            ws.onclose = () => {
-                wsStatus.textContent = 'Disconnected. Reconnecting...';
-                wsStatus.className = 'text-red-400';
-                setTimeout(connect, 2000);
-            };
+    <!-- LEFT: Leaderboard (2/3 width) -->
+    <section class="lg:col-span-2 flex flex-col gap-4">
 
-            ws.onmessage = (event) => {
-                const data = JSON.parse(event.data);
-                if (data.type === 'state') {
-                    renderState(data);
-                }
-            };
+      <!-- Section header -->
+      <div class="flex items-center justify-between">
+        <h2 class="font-mono text-xs text-muted tracking-widest uppercase">Participant Leaderboard</h2>
+        <span id="participant-count" class="font-mono text-xs text-muted">— participants</span>
+      </div>
+
+      <!-- Participant cards -->
+      <div id="leaderboard" class="flex flex-col gap-3">
+        <!-- Injected by JS -->
+        <div class="border border-border rounded-xl p-8 text-center text-muted font-mono text-sm">
+          Waiting for the first event…
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Verdict + Signal legend + Event log (1/3 width) -->
+    <aside class="flex flex-col gap-4">
+
+      <!-- Verdict card -->
+      <div id="verdict-card" class="border border-border rounded-xl overflow-hidden">
+        <div class="px-4 py-3 border-b border-border flex items-center justify-between">
+          <span class="font-mono text-xs text-muted tracking-widest uppercase">Verdict</span>
+          <span id="verdict-confidence" class="font-mono text-xs text-muted">—</span>
+        </div>
+        <div class="p-5">
+          <div id="verdict-label" class="font-mono font-semibold text-2xl text-muted mb-1">—</div>
+          <div id="verdict-name"  class="font-sans text-sm text-muted mb-4">Awaiting data</div>
+
+          <!-- Confidence meter -->
+          <div class="mb-1 flex justify-between items-center">
+            <span class="font-mono text-xs text-muted">Confidence</span>
+            <span id="verdict-pct" class="font-mono text-xs text-muted">—</span>
+          </div>
+          <div class="h-1.5 bg-border rounded-full overflow-hidden mb-5">
+            <div id="verdict-bar" class="bar-fill h-full rounded-full bg-muted" style="width:0%"></div>
+          </div>
+
+          <!-- AI Explanation -->
+          <div class="border-t border-border pt-4">
+            <div class="flex items-center gap-2 mb-2">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <polygon points="6,1 11,10 1,10" fill="none" stroke="#BC8CFF" stroke-width="1.2" stroke-linejoin="round"/>
+                <line x1="6" y1="5" x2="6" y2="7.5" stroke="#BC8CFF" stroke-width="1.2" stroke-linecap="round"/>
+                <circle cx="6" cy="9" r="0.6" fill="#BC8CFF"/>
+              </svg>
+              <span class="font-mono text-xs text-purple tracking-wider">AI EXPLANATION</span>
+            </div>
+            <p id="explanation" class="text-sm text-muted leading-relaxed font-sans">
+              No explanation yet — waiting for enough signal.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Signal weight legend -->
+      <div class="border border-border rounded-xl overflow-hidden">
+        <div class="px-4 py-3 border-b border-border">
+          <span class="font-mono text-xs text-muted tracking-widest uppercase">Signal Weights</span>
+        </div>
+        <div class="p-4 flex flex-col gap-2.5">
+          <div class="flex items-center gap-3">
+            <div class="w-2 h-2 rounded-full bg-accent flex-shrink-0"></div>
+            <span class="text-xs text-lead flex-1">Role Classification</span>
+            <span class="font-mono text-xs text-accent">40%</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="w-2 h-2 rounded-full bg-green flex-shrink-0"></div>
+            <span class="text-xs text-lead flex-1">Name Match</span>
+            <span class="font-mono text-xs text-green">25%</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="w-2 h-2 rounded-full bg-amber flex-shrink-0"></div>
+            <span class="text-xs text-lead flex-1">Behavioural</span>
+            <span class="font-mono text-xs text-amber">20%</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="w-2 h-2 rounded-full bg-purple flex-shrink-0"></div>
+            <span class="text-xs text-lead flex-1">Speaking Duration</span>
+            <span class="font-mono text-xs text-purple">15%</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="w-2 h-2 rounded-full flex-shrink-0" style="background:#F85149"></div>
+            <span class="text-xs text-lead flex-1">Audio Features</span>
+            <span class="font-mono text-xs" style="color:#F85149">12%</span>
+          </div>
+          <div class="mt-1 pt-2.5 border-t border-border font-mono text-xs text-muted">
+            Threshold for "Identified": ≥ 60%
+          </div>
+        </div>
+      </div>
+
+      <!-- Live event log -->
+      <div class="border border-border rounded-xl overflow-hidden flex flex-col" style="max-height:280px">
+        <div class="px-4 py-3 border-b border-border flex items-center gap-2 flex-shrink-0">
+          <span class="pulse-dot w-1.5 h-1.5 rounded-full bg-green inline-block"></span>
+          <span class="font-mono text-xs text-muted tracking-widest uppercase">Event Log</span>
+        </div>
+        <div id="event-log" class="overflow-y-auto flex-1 p-3 flex flex-col gap-1.5">
+          <div class="font-mono text-xs text-muted">No events yet…</div>
+        </div>
+      </div>
+
+    </aside>
+  </main>
+
+  <!-- ── Footer ──────────────────────────────────────────────────────────── -->
+  <footer class="border-t border-border mt-4 py-4 px-6">
+    <div class="max-w-6xl mx-auto flex items-center justify-between">
+      <span class="font-mono text-xs text-muted">Sherlock · Interview Candidate ID · Internship Challenge</span>
+      <span id="last-update" class="font-mono text-xs text-muted">—</span>
+    </div>
+  </footer>
+
+
+  <script>
+    // ── Constants & State ───────────────────────────────────────────────────
+    const WS_URL = `ws://${location.host}/ws/dashboard`;
+    const MAX_LOG_ENTRIES = 60;
+
+    let ws = null;
+    let reconnectDelay = 1500;
+    let callElapsedSeconds = 0;
+    let elapsedInterval = null;
+    let lastParticipantIds = [];   // track order to detect new arrivals for animation
+
+    // ── Helpers ─────────────────────────────────────────────────────────────
+
+    function fmt(n) {
+      // 0.4321 → "43.2%"
+      return (n * 100).toFixed(1) + '%';
+    }
+
+    function fmtSeconds(s) {
+      const m = Math.floor(s / 60).toString().padStart(2, '0');
+      const sec = Math.floor(s % 60).toString().padStart(2, '0');
+      return `${m}:${sec}`;
+    }
+
+    function nowStr() {
+      return new Date().toLocaleTimeString('en-US', { hour12: false });
+    }
+
+    // ── Event log ───────────────────────────────────────────────────────────
+
+    function pushLog(icon, text, colorClass = 'text-muted') {
+      const log = document.getElementById('event-log');
+
+      // Remove placeholder
+      const placeholder = log.querySelector('.font-mono.text-xs.text-muted');
+      if (placeholder && placeholder.textContent === 'No events yet…') {
+        placeholder.remove();
+      }
+
+      const row = document.createElement('div');
+      row.className = `flex items-start gap-2 font-mono text-xs ${colorClass}`;
+      row.innerHTML = `
+        <span class="flex-shrink-0 opacity-50">${nowStr()}</span>
+        <span class="flex-shrink-0">${icon}</span>
+        <span class="leading-relaxed">${text}</span>
+      `;
+      log.appendChild(row);
+
+      // Trim old entries
+      while (log.children.length > MAX_LOG_ENTRIES) {
+        log.removeChild(log.firstChild);
+      }
+      log.scrollTop = log.scrollHeight;
+    }
+
+    // ── Connection management ───────────────────────────────────────────────
+
+    function setConnected(connected) {
+      const badge = document.getElementById('conn-badge');
+      const dot   = badge.querySelector('.pulse-dot');
+      const label = document.getElementById('conn-label');
+
+      if (connected) {
+        dot.classList.remove('bg-amber', 'bg-red');
+        dot.classList.add('bg-green');
+        label.textContent = 'LIVE';
+        label.classList.remove('text-muted');
+        label.classList.add('text-green');
+        reconnectDelay = 1500;
+      } else {
+        dot.classList.remove('bg-green', 'bg-amber');
+        dot.classList.add('bg-red');
+        label.textContent = 'RECONNECTING';
+        label.classList.remove('text-green');
+        label.classList.add('text-muted');
+      }
+    }
+
+    function connect() {
+      ws = new WebSocket(WS_URL);
+
+      ws.addEventListener('open', () => {
+        setConnected(true);
+        pushLog('🔌', 'WebSocket connected', 'text-green');
+        // Heartbeat
+        setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) ws.send('ping');
+        }, 20000);
+      });
+
+      ws.addEventListener('message', (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.type === 'pong') return;
+          handleState(data);
+        } catch (err) {
+          console.error('Parse error:', err);
         }
+      });
 
-        function renderState(data) {
-            callDuration.textContent = `${data.call_elapsed_seconds}s`;
+      ws.addEventListener('close', () => {
+        setConnected(false);
+        pushLog('⚡', `Disconnected — retry in ${(reconnectDelay/1000).toFixed(1)}s`, 'text-red');
+        setTimeout(() => connect(), reconnectDelay);
+        reconnectDelay = Math.min(reconnectDelay * 1.5, 15000);
+      });
 
-            // Render Verdict
-            if (data.verdict) {
-                verdictPanel.classList.remove('hidden');
-                
-                if (data.verdict.label === 'Identified') {
-                    verdictBadge.textContent = 'IDENTIFIED';
-                    verdictBadge.className = 'px-4 py-1 rounded-full text-sm font-bold bg-green-900 text-green-300';
-                    verdictName.textContent = data.verdict.candidate_display_name;
-                    verdictConfidence.textContent = `${(data.verdict.confidence * 100).toFixed(1)}% Confidence`;
-                } else {
-                    verdictBadge.textContent = 'UNCERTAIN';
-                    verdictBadge.className = 'px-4 py-1 rounded-full text-sm font-bold bg-yellow-900 text-yellow-300';
-                    verdictName.textContent = "Ambiguous State";
-                    verdictConfidence.textContent = '';
-                }
+      ws.addEventListener('error', () => {
+        ws.close();
+      });
+    }
 
-                verdictExplanation.textContent = data.verdict.explanation || "Gathering more data to form an explanation...";
-            }
+    // ── Elapsed clock ───────────────────────────────────────────────────────
 
-            // Render Participants
-            participantsContainer.innerHTML = '';
-            data.participants.forEach(p => {
-                const confPercent = (p.normalised_score * 100).toFixed(1);
-                
-                const card = document.createElement('div');
-                card.className = 'bg-gray-800 border border-gray-700 p-5 rounded-lg flex flex-col space-y-4';
-                
-                card.innerHTML = `
-                    <div class="flex justify-between items-start">
-                        <div>
-                            <h3 class="text-lg font-bold text-white">${p.display_name}</h3>
-                            <p class="text-xs text-gray-500 font-mono">${p.participant_id}</p>
-                        </div>
-                        <div class="text-right">
-                            <span class="text-2xl font-bold ${p.normalised_score > 0.5 ? 'text-blue-400' : 'text-gray-400'}">${confPercent}%</span>
-                        </div>
-                    </div>
-                    
-                    <div class="space-y-2">
-                        ${renderSignalBar('Name Match (25%)', p.signals.name_match)}
-                        ${renderSignalBar('Role / QA (40%)', p.signals.role)}
-                        ${renderSignalBar('Behavioral (20%)', p.signals.behavioural)}
-                        ${renderSignalBar('Speaking (15%)', p.signals.speaking_duration)}
-                    </div>
+    function startClock(initialSeconds) {
+      if (elapsedInterval) clearInterval(elapsedInterval);
+      callElapsedSeconds = initialSeconds;
+      const el = document.getElementById('elapsed');
+      el.textContent = fmtSeconds(callElapsedSeconds);
+      elapsedInterval = setInterval(() => {
+        callElapsedSeconds++;
+        el.textContent = fmtSeconds(callElapsedSeconds);
+      }, 1000);
+    }
 
-                    <div class="text-xs text-gray-400 bg-gray-900 p-2 rounded">
-                        <strong>Webcam:</strong> ${p.signals.webcam_on ? 'On' : 'Off'} | 
-                        <strong>Screen:</strong> ${p.signals.screen_share_on ? 'Sharing' : 'Off'} | 
-                        <strong>Joined On Time:</strong> ${p.signals.joined_on_time ? 'Yes' : 'No'}
-                    </div>
-                `;
-                participantsContainer.appendChild(card);
-            });
-        }
+    // ── Score → colour mapping ──────────────────────────────────────────────
 
-        function renderSignalBar(label, value) {
-            const percent = (value * 100).toFixed(0);
-            return `
-                <div>
-                    <div class="flex justify-between text-xs text-gray-400 mb-1">
-                        <span>${label}</span>
-                        <span>${percent}%</span>
-                    </div>
-                    <div class="w-full bg-gray-700 rounded-full h-1.5">
-                        <div class="bg-blue-500 h-1.5 rounded-full progress-bar-fill" style="width: ${percent}%"></div>
-                    </div>
+    function scoreColor(n) {
+      if (n >= 0.60) return { bar: '#3FB950', text: 'text-green' };
+      if (n >= 0.35) return { bar: '#D29922', text: 'text-amber' };
+      return { bar: '#F85149', text: 'text-red' };
+    }
+
+    // ── Badge for utterance labels ──────────────────────────────────────────
+
+    function labelBadge(label) {
+      const map = {
+        'Candidate Answer':    ['bg-green/10 text-green border-green/30',   'Answer'],
+        'Interviewer Question':['bg-accent/10 text-accent border-accent/30', 'Question'],
+        'Other':               ['bg-border text-muted border-border',        'Other'],
+      };
+      const [cls, short] = map[label] || map['Other'];
+      return `<span class="inline-block border rounded px-1.5 py-0.5 font-mono text-xs ${cls}">${short}</span>`;
+    }
+
+    // ── Signal bar row ──────────────────────────────────────────────────────
+
+    function signalRow(label, value, color, pct) {
+      return `
+        <div class="flex items-center gap-2">
+          <span class="signal-label text-muted font-mono w-28 flex-shrink-0">${label}</span>
+          <div class="flex-1 h-1 bg-border rounded-full overflow-hidden">
+            <div class="bar-fill h-full rounded-full" style="width:${pct};background:${color}"></div>
+          </div>
+          <span class="font-mono text-xs w-10 text-right" style="color:${color}">${pct}</span>
+        </div>
+      `;
+    }
+
+    // ── Pill badges (webcam / screen / timer) ───────────────────────────────
+
+    function pill(icon, label, active, positive) {
+      const base = 'flex items-center gap-1 px-2 py-1 rounded-md border font-mono text-xs';
+      const on  = positive
+        ? 'border-green/30 bg-green/10 text-green'
+        : 'border-red/30 bg-red/10 text-red';
+      const off = positive
+        ? 'border-border bg-panel text-muted'
+        : 'border-green/30 bg-green/10 text-green';
+      return `<span class="${base} ${active ? on : off}">${icon} ${label}</span>`;
+    }
+
+    // ── Build participant card HTML ──────────────────────────────────────────
+
+    function buildCard(p, rank, isNew) {
+      const conf = p.normalised_score;
+      const { bar: barColor, text: textClass } = scoreColor(conf);
+      const pct = fmt(conf);
+
+      // Rank badge
+      const rankClass = rank === 1 ? 'rank-1' : rank === 2 ? 'rank-2' : rank === 3 ? 'rank-3' : 'rank-n';
+      const rankText  = rank <= 3 ? `#${rank}` : `#${rank}`;
+
+      // Recent labels
+      const labels = (p.signals.utterance_labels || []);
+      const labelsHtml = labels.length
+        ? labels.slice(-4).map(labelBadge).join(' ')
+        : '<span class="font-mono text-xs text-muted">No utterances yet</span>';
+
+      // Behavioural pills
+      const pillsHtml = [
+        pill('📷', p.signals.webcam_on ? 'Cam ON' : 'Cam OFF', p.signals.webcam_on, true),
+        pill('🖥', p.signals.screen_share_on ? 'Share ON' : 'Share OFF', !p.signals.screen_share_on, false),
+        pill('⏱', p.signals.joined_on_time ? 'On Time' : 'Late', p.signals.joined_on_time, true),
+      ].join('');
+
+      // Top-candidate ribbon
+      const isTopCandidate = rank === 1 && conf >= 0.60;
+      const topRibbon = isTopCandidate
+        ? `<div class="absolute top-0 right-0 font-mono text-xs px-3 py-1 rounded-bl-xl rounded-tr-xl bg-green/20 text-green border-l border-b border-green/30">CANDIDATE</div>`
+        : '';
+
+      return `
+        <div
+          id="card-${p.participant_id}"
+          class="relative border rounded-xl overflow-hidden ${isNew ? 'slide-up' : ''}
+                 ${isTopCandidate ? 'border-green/40' : 'border-border'}
+                 transition-colors duration-500"
+          style="background:#161B22"
+        >
+          ${topRibbon}
+          <div class="p-4">
+
+            <!-- Top row: rank + name + score -->
+            <div class="flex items-start justify-between gap-3 mb-3">
+              <div class="flex items-center gap-3">
+                <div class="w-8 h-8 rounded-lg flex items-center justify-center text-ink font-mono font-bold text-sm flex-shrink-0 ${rankClass}">
+                  ${rank}
                 </div>
-            `;
-        }
+                <div>
+                  <div class="font-sans font-semibold text-lead text-base leading-tight">${p.display_name}</div>
+                  <div class="font-mono text-xs text-muted mt-0.5">${p.email || p.participant_id}</div>
+                </div>
+              </div>
+              <div class="text-right flex-shrink-0">
+                <div class="font-mono font-semibold text-xl ${textClass}">${pct}</div>
+                <div class="font-mono text-xs text-muted">confidence</div>
+              </div>
+            </div>
 
-        // Initialize
-        connect();
-    </script>
+            <!-- Confidence bar -->
+            <div class="h-1.5 bg-border rounded-full overflow-hidden mb-4">
+              <div class="bar-fill h-full rounded-full" style="width:${pct};background:${barColor}"></div>
+            </div>
+
+            <!-- Signal breakdown -->
+            <div class="flex flex-col gap-1.5 mb-3">
+              ${signalRow('Role (LLM)',      p.signals.role,              '#58A6FF', fmt(p.signals.role))}
+            ${signalRow('Name Match',      p.signals.name_match,        '#3FB950', fmt(p.signals.name_match))}
+            ${signalRow('Behavioural',     p.signals.behavioural,       '#D29922', fmt(p.signals.behavioural))}
+            ${signalRow('Speaking Time',   p.signals.speaking_duration, '#BC8CFF', fmt(p.signals.speaking_duration))}
+            ${(p.signals.audio_samples > 0)
+              ? signalRow(`Audio (n=${p.signals.audio_samples})`, p.signals.audio, '#F85149', fmt(p.signals.audio))
+              : `<div class="flex items-center gap-2"><span class="signal-label text-muted font-mono w-28">Audio</span><span class="font-mono text-xs text-muted">waiting for samples…</span></div>`
+            }
+            </div>
+
+            <!-- Divider -->
+            <div class="border-t border-border my-3"></div>
+
+            <!-- Behavioural pills -->
+            <div class="flex flex-wrap gap-1.5 mb-3">
+              ${pillsHtml}
+              <span class="flex items-center gap-1 px-2 py-1 rounded-md border border-border bg-panel font-mono text-xs text-muted">
+                🎙 ${p.signals.speaking_seconds}s spoken
+              </span>
+            </div>
+
+            <!-- Recent utterance labels -->
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-mono text-xs text-muted">Recent turns:</span>
+              ${labelsHtml}
+            </div>
+
+          </div>
+        </div>
+      `;
+    }
+
+    // ── Render verdict panel ────────────────────────────────────────────────
+
+    function renderVerdict(verdict) {
+      if (!verdict) return;
+
+      const labelEl = document.getElementById('verdict-label');
+      const nameEl  = document.getElementById('verdict-name');
+      const pctEl   = document.getElementById('verdict-pct');
+      const barEl   = document.getElementById('verdict-bar');
+      const confEl  = document.getElementById('verdict-confidence');
+      const expl    = document.getElementById('explanation');
+
+      const conf = verdict.confidence || 0;
+      const pct  = fmt(conf);
+      const isId = verdict.label === 'Identified';
+
+      confEl.textContent = pct;
+      pctEl.textContent  = pct;
+
+      if (isId) {
+        labelEl.className = 'font-mono font-semibold text-2xl mb-1 shimmer-text';
+        labelEl.textContent = 'Identified';
+        nameEl.textContent  = verdict.candidate_display_name || '—';
+        nameEl.className    = 'font-sans text-sm text-green mb-4';
+        barEl.style.width   = pct;
+        barEl.style.background = '#3FB950';
+        pushLog('✅', `Candidate identified: ${verdict.candidate_display_name} (${pct})`, 'text-green');
+      } else {
+        labelEl.className = 'font-mono font-semibold text-2xl text-amber mb-1';
+        labelEl.textContent = 'Uncertain';
+        nameEl.textContent  = 'Ambiguous — more signal needed';
+        nameEl.className    = 'font-sans text-sm text-amber mb-4';
+        barEl.style.width   = pct;
+        barEl.style.background = '#D29922';
+      }
+
+      if (verdict.explanation && verdict.explanation !== expl.textContent) {
+        expl.style.opacity = '0';
+        expl.style.transition = 'opacity 0.4s';
+        setTimeout(() => {
+          expl.textContent = verdict.explanation;
+          expl.style.opacity = '1';
+        }, 400);
+      }
+    }
+
+    // ── Main state handler ──────────────────────────────────────────────────
+
+    function handleState(data) {
+      // Update clock
+      if (typeof data.call_elapsed_seconds === 'number') {
+        startClock(data.call_elapsed_seconds);
+      }
+
+      // Update last-update footer
+      document.getElementById('last-update').textContent = `Last update: ${nowStr()}`;
+
+      // Participant count
+      const participants = data.participants || [];
+      document.getElementById('participant-count').textContent =
+        `${participants.length} participant${participants.length !== 1 ? 's' : ''}`;
+
+      // Render leaderboard
+      const board = document.getElementById('leaderboard');
+      const currentIds = participants.map(p => p.participant_id);
+
+      if (participants.length === 0) return;
+
+      // Build HTML for each card, detecting new participants for animation
+      let html = '';
+      participants.forEach((p, i) => {
+        const isNew = !lastParticipantIds.includes(p.participant_id);
+        if (isNew) pushLog('👤', `${p.display_name} joined the call`);
+        html += buildCard(p, i + 1, isNew);
+      });
+
+      board.innerHTML = html;
+      lastParticipantIds = currentIds;
+
+      // Render verdict
+      if (data.verdict) renderVerdict(data.verdict);
+
+      // Log interesting signal changes (sampled to avoid log spam)
+      if (participants.length > 0 && Math.random() < 0.3) {
+        const top = participants[0];
+        pushLog(
+          '📊',
+          `${top.display_name}: role=${fmt(top.signals.role)} name=${fmt(top.signals.name_match)}`,
+          'text-muted'
+        );
+      }
+    }
+
+    // ── Boot ────────────────────────────────────────────────────────────────
+    connect();
+  </script>
 </body>
 </html>
+```

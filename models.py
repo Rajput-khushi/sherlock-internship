@@ -43,6 +43,29 @@ class ScreenShareToggled(BaseEvent):
     screen_share_on: bool
 
 
+class AudioFeatures(BaseEvent):
+    """
+    Simulated per-utterance audio analysis.
+
+    In production these values would come from a real-time audio pipeline
+    (e.g. pyannote.audio, WebRTC VAD, librosa feature extraction).
+    For the prototype we simulate them alongside each TranscriptUtterance.
+
+    Why each feature matters for candidate identification:
+      pitch_variance  — candidates show higher vocal stress / nervousness
+      speech_rate_wpm — candidates slow down when thinking through answers
+      silence_ratio   — candidates pause more before answering (processing time)
+      energy_db       — candidates sit closer to mic, higher average energy
+      filler_rate     — candidates use more fillers ("um", "uh") under pressure
+    """
+    event_type: Literal["AudioFeatures"] = "AudioFeatures"
+    participant_id: str
+    pitch_variance: float        # Hz std-dev; candidates ~25-45, interviewers ~10-20
+    speech_rate_wpm: float       # words/min; candidates ~110-140, interviewers ~150-180
+    silence_ratio: float         # 0.0-1.0 fraction of turn spent silent/pausing
+    energy_db: float             # dBFS; candidates closer to mic → higher e.g. -18 to -12
+    filler_rate: float           # fillers per minute; candidates ~4-8, others ~1-3
+
 class TranscriptUtterance(BaseEvent):
     event_type: Literal["TranscriptUtterance"] = "TranscriptUtterance"
     participant_id: str
@@ -57,19 +80,42 @@ class MeetingMetadata(BaseEvent):
     candidate_email: str
     interviewer_emails: List[str] = Field(default_factory=list)
 
+class CalendarInvite(BaseEvent):
+    """
+    Simulates data available from Google Calendar / Outlook webhook
+    before the meeting starts. In production this would be fetched via
+    the Calendar API when the meeting link is created.
+
+    Gives the system pre-meeting signal:
+      - Confirmed candidate email from calendar RSVP
+      - Role being interviewed for (context for LLM explanation)
+      - Interviewer list from invite attendees
+    """
+    event_type: Literal["CalendarInvite"] = "CalendarInvite"
+    candidate_email: str
+    candidate_name: str
+    role_applied_for: str
+    interviewer_emails: List[str] = Field(default_factory=list)
+    meeting_link: Optional[str] = None
+    rsvp_status: Literal["accepted", "tentative", "pending"] = "accepted"
+
 
 IncomingEvent = Union[
     ParticipantJoined,
     WebcamToggled,
     ScreenShareToggled,
+    AudioFeatures,
     TranscriptUtterance,
     MeetingMetadata,
+    CalendarInvite,
 ]
 
 EVENT_MODELS = {
     "ParticipantJoined": ParticipantJoined,
     "WebcamToggled": WebcamToggled,
     "ScreenShareToggled": ScreenShareToggled,
+    "AudioFeatures":       AudioFeatures,
     "TranscriptUtterance": TranscriptUtterance,
     "MeetingMetadata": MeetingMetadata,
+    "CalendarInvite": CalendarInvite,
 }

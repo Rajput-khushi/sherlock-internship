@@ -30,6 +30,8 @@ from typing import Dict, List, Optional
 
 import llm_client
 from models import (
+    AudioFeatures,
+    CalendarInvite,
     MeetingMetadata,
     ParticipantJoined,
     ScreenShareToggled,
@@ -40,10 +42,11 @@ from models import (
 logger = logging.getLogger("sherlock.fusion_engine")
 
 WEIGHTS = {
-    "name_match": 0.25,
-    "role": 0.40,
-    "behavioural": 0.20,
-    "speaking_duration": 0.15,
+    "name_match":       0.22,
+    "role":             0.35,
+    "behavioural":      0.18,
+    "speaking_duration":0.13,  
+    "audio":            0.12,
 }
 
 CONFIDENCE_THRESHOLD = 0.60
@@ -67,6 +70,15 @@ class ParticipantState:
 
     # Speaking duration
     speaking_seconds: float = 0.0
+
+    # Audio features (running averages across utterances)
+    audio_sample_count: int = 0
+    avg_pitch_variance: float = 0.0
+    avg_speech_rate_wpm: float = 0.0
+    avg_silence_ratio: float = 0.0
+    avg_energy_db: float = 0.0
+    avg_filler_rate: float = 0.0
+    audio_score: float = 0.0
 
     # Role (LLM-derived)
     utterance_labels: List[str] = field(default_factory=list)
@@ -180,6 +192,62 @@ def _speaking_duration_score(
         return 0.0
     return min(1.0, speaking_seconds / max(1.0, total_call_seconds))
 
+def _audio_score(
+    avg_pitch_variance: float,
+    avg_speech_rate_wpm: float,
+    avg_silence_ratio: float,
+    avg_energy_db: float,
+    avg_filler_rate: float,
+    sample_count: int,
+    interviewer_emails: list,
+    email: str | None,
+) -> float:
+    """
+    Composite audio signal score — returns 0.0 to 1.0.
+
+    Candidate acoustic profile vs interviewer profile:
+
+      pitch_variance  high  → candidate (nervous/stressed)
+      speech_rate_wpm low   → candidate (thinking through answers)
+      silence_ratio   high  → candidate (more thinking pauses)
+      energy_db       high  → candidate (closer to mic)
+      filler_rate     high  → candidate (more um/uh under pressure)
+
+    Each sub-signal is scored 0-1 via a sigmoid-like clamp, then averaged.
+    Returns 0.0 until we have at least 2 samples (avoid cold-start noise).
+
+    Interviewer penalty: same hard cap as role signal.
+    """
+    if sample_count < 2:
+        return 0.0
+
+    is_interviewer = email and email.strip().lower() in [
+        e.strip().lower() for e in interviewer_emails
+    ]
+    if is_interviewer:
+        return 0.05
+
+    def _clamp(val, low, high):
+        """Linear rescale val from [low, high] → [0, 1], clipped."""
+        return max(0.0, min(1.0, (val - low) / (high - low)))
+
+    # Higher pitch variance → more candidate-like
+    s_pitch    = _clamp(avg_pitch_variance,  8.0,  45.0)
+
+    # Lower WPM → more candidate-like (invert the scale)
+    s_rate     = _clamp(165.0 - avg_speech_rate_wpm, 0.0, 55.0)
+
+    # Higher silence ratio → more candidate-like
+    s_silence  = _clamp(avg_silence_ratio,  0.05, 0.40)
+
+    # Higher (less negative) energy → more candidate-like
+    s_energy   = _clamp(avg_energy_db + 30, 0.0,  18.0)
+
+    # Higher filler rate → more candidate-like
+    s_filler   = _clamp(avg_filler_rate,    1.0,   8.0)
+
+    return round((s_pitch + s_rate + s_silence + s_energy + s_filler) / 5.0, 4)
+
 
 # ── fusion engine ─────────────────────────────────────────────────────────────
 
@@ -217,6 +285,10 @@ class FusionEngine:
             self._handle_screenshare(event)
         elif isinstance(event, TranscriptUtterance):
             await self._handle_utterance(event)
+        elif isinstance(event, AudioFeatures):
+            self._handle_audio(event)
+        elif isinstance(event, CalendarInvite):
+            self._handle_calendar(event)
 
         return self.snapshot()
 
@@ -229,6 +301,36 @@ class FusionEngine:
             f"[Meta] Candidate: {event.candidate_name} <{event.candidate_email}> | "
             f"Interviewers: {event.interviewer_emails}"
         )
+
+    async def _handle_calendar(self, event):
+        """
+        Pre-meeting calendar signal — boosts confidence before anyone speaks.
+        Stores confirmed candidate email so name-match has an anchor
+        even if metadata arrives late or has a typo.
+        """
+        if self._metadata is None:
+            # Calendar arrived before MeetingMetadata — pre-populate
+            from models import MeetingMetadata
+            from datetime import timezone
+            self._metadata = MeetingMetadata(
+                meeting_id=event.meeting_id,
+                scheduled_start=event.timestamp,
+                candidate_name=event.candidate_name,
+                candidate_email=event.candidate_email,
+                interviewer_emails=event.interviewer_emails,
+            )
+            logger.info(
+                f"[Calendar] Pre-populated metadata from invite: "
+                f"{event.candidate_email} for {event.role_applied_for}"
+            )
+        else:
+            # Merge — calendar email takes priority (more reliable than
+            # manually entered metadata)
+            self._metadata.candidate_email = event.candidate_email
+            logger.info(
+                f"[Calendar] Confirmed candidate email: {event.candidate_email}"
+            )
+        self._recalculate_all()
 
     async def _handle_joined(self, event: ParticipantJoined):
         pid = event.participant_id
@@ -292,6 +394,33 @@ class FusionEngine:
             self._classify_and_patch(pid, event.text)
         )
 
+    def _handle_audio(self, event: AudioFeatures):
+        pid = event.participant_id
+        if pid not in self._participants:
+            return   # no state yet — utterance will create it
+
+        ps = self._participants[pid]
+        n  = ps.audio_sample_count
+
+        # Incremental running average — O(1), no list needed
+        def _update(old_avg, new_val):
+            return (old_avg * n + new_val) / (n + 1)
+
+        ps.avg_pitch_variance  = _update(ps.avg_pitch_variance,  event.pitch_variance)
+        ps.avg_speech_rate_wpm = _update(ps.avg_speech_rate_wpm, event.speech_rate_wpm)
+        ps.avg_silence_ratio   = _update(ps.avg_silence_ratio,   event.silence_ratio)
+        ps.avg_energy_db       = _update(ps.avg_energy_db,       event.energy_db)
+        ps.avg_filler_rate     = _update(ps.avg_filler_rate,     event.filler_rate)
+        ps.audio_sample_count  = n + 1
+
+        logger.debug(
+            f"[Audio] {pid} sample#{n+1} "
+            f"pitch={event.pitch_variance:.1f} "
+            f"wpm={event.speech_rate_wpm:.0f} "
+            f"silence={event.silence_ratio:.2f}"
+        )
+        self._recalculate_all()
+
     async def _classify_and_patch(self, pid: str, text: str):
         """
         Offloads utterance classification to the LLM worker queue.
@@ -336,11 +465,22 @@ class FusionEngine:
                 total_seconds,
             )
 
+            ps.audio_score = _audio_score(
+                ps.avg_pitch_variance,
+                ps.avg_speech_rate_wpm,
+                ps.avg_silence_ratio,
+                ps.avg_energy_db,
+                ps.avg_filler_rate,
+                ps.audio_sample_count,
+                self._metadata.interviewer_emails if self._metadata else [],
+                ps.email,
+            )
             ps.raw_score = (
-                WEIGHTS["name_match"] * ps.name_match_score
-                + WEIGHTS["role"] * ps.role_score
-                + WEIGHTS["behavioural"] * ps.behavioural_score
+                WEIGHTS["name_match"]       * ps.name_match_score
+                + WEIGHTS["role"]           * ps.role_score
+                + WEIGHTS["behavioural"]    * ps.behavioural_score
                 + WEIGHTS["speaking_duration"] * ps.speaking_duration_score
+                + WEIGHTS["audio"]          * ps.audio_score
             )
             all_raw[pid] = ps.raw_score
 
@@ -437,15 +577,20 @@ class FusionEngine:
                 "normalised_score": round(ps.normalised_score, 4),
                 "raw_score": round(ps.raw_score, 4),
                 "signals": {
-                    "name_match": round(ps.name_match_score, 4),
-                    "role": round(ps.role_score, 4),
-                    "behavioural": round(ps.behavioural_score, 4),
+                    "name_match":        round(ps.name_match_score, 4),
+                    "role":              round(ps.role_score, 4),
+                    "behavioural":       round(ps.behavioural_score, 4),
                     "speaking_duration": round(ps.speaking_duration_score, 4),
-                    "webcam_on": ps.webcam_on,
-                    "screen_share_on": ps.screen_share_on,
-                    "joined_on_time": ps.joined_on_time,
-                    "speaking_seconds": round(ps.speaking_seconds, 1),
-                    "utterance_labels": ps.utterance_labels[-5:],
+                    "audio":             round(ps.audio_score, 4),
+                    "audio_samples":     ps.audio_sample_count,
+                    "avg_pitch_variance":  round(ps.avg_pitch_variance, 1), 
+                    "avg_speech_rate_wpm": round(ps.avg_speech_rate_wpm, 1),
+                    "avg_silence_ratio":   round(ps.avg_silence_ratio, 3),
+                    "webcam_on":         ps.webcam_on,
+                    "screen_share_on":   ps.screen_share_on,
+                    "joined_on_time":    ps.joined_on_time,
+                    "speaking_seconds":  round(ps.speaking_seconds, 1),
+                    "utterance_labels":  ps.utterance_labels[-5:],
                 },
             })
 
