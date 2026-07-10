@@ -747,21 +747,3 @@ uvicorn main:app --reload
 
 
 Once running, navigate to http://localhost:8000 to view the live interface updating alongside the mock data simulator.
-
-📊 Architecture Diagram
-
-graph TD
-    %% Define Nodes
-    A[Mock Data Simulator / Meeting Bot] -->|JSON Webhooks| B(FastAPI: /webhook)
-    B -->|Queues Events| C{Async Event Bus}
-    C -->|Processes Event| D[Fusion Engine]
-    
-    %% AI Branch
-    D -->|Transcript Utterances| E[LLM Client / Queue]
-    E <-->|API Call: Classify & Explain| F((Groq Llama-3 API))
-    E -->|Returns Labels| D
-    
-    %% Output Branch
-    D -->|Recalculates Confidence| G[(In-Memory State)]
-    G -->|Broadcasts Snapshot| H((WebSocket Server))
-    H -->|Real-Time JSON| I[Frontend Dashboard UI]
